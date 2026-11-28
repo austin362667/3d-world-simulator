@@ -5,7 +5,7 @@ import torch.nn.functional as F
 try:
     from gsplat import rasterization
 except ImportError as e:
-    raise ImportError("gsplat is required for the seed-Gaussian rendering loss. Install with: pip install gsplat") from e
+    raise ImportError("gsplat required. Run uv sync --locked --python 3.10 on a CUDA host.") from e
 
 
 def render_gaussians(

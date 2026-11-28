@@ -11,19 +11,20 @@
 
 ## Install
 
-```bash
-conda env create -f environment.yml
-conda activate 3dws
-```
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/). From the repo root, sync `.venv` for your platform.
 
-Data and checkpoints are in one Hugging Face repository,
-[`jwang771/3d-world-simulator`](https://huggingface.co/datasets/jwang771/3d-world-simulator).
+- **Linux x86_64** with an NVIDIA GPU and CUDA 12.8 for training, rendering, and the demo. `uv sync --locked --python 3.10`
+- **Apple Silicon macOS** for CPU data processing and Viser. `uv sync --locked --python 3.11`
+
+[CUDA and Blackwell setup](docs/guide.md#step-0-install)
+
+[Data and checkpoints on Hugging Face](https://huggingface.co/datasets/jwang771/3d-world-simulator)
 
 ## Interactive demo
 
 ```bash
-hf download jwang771/3d-world-simulator --repo-type dataset --include "checkpoints/*" --local-dir hub
-python -m demo.server_fast --release hub/checkpoints
+uv run --locked hf download jwang771/3d-world-simulator --repo-type dataset --include "checkpoints/*" --local-dir hub
+uv run --locked python -m demo.server_fast --release hub/checkpoints
 ```
 
 Open `http://localhost:8000`. Pick a task (cloth, box, T pushing, part assembly) and drive the arms with the gizmo or
@@ -36,15 +37,15 @@ the keyboard. It runs at 35 to 50 FPS; the first load compiles for about a minut
 Processed data of a task (`cloth`, `box`, `pusht` or `assembly`), ready for training:
 
 ```bash
-hf download jwang771/3d-world-simulator --repo-type dataset --include "data/processed/assembly/*" --local-dir hub
+uv run --locked hf download jwang771/3d-world-simulator --repo-type dataset --include "data/processed/assembly/*" --local-dir hub
 mkdir -p data && ln -s $PWD/hub/data/processed/assembly data/assembly
-python scripts/link_splits.py data/assembly
+uv run --locked python scripts/link_splits.py data/assembly
 ```
 
 ## Autoencoder training
 
 ```bash
-python scripts/train_vae.py --task assembly --data-root data --out-dir runs/assembly/vae
+uv run --locked python scripts/train_vae.py --task assembly --data-root data --out-dir runs/assembly/vae
 ```
 
 `--task` is one of `cloth`, `box`, `pusht`, `assembly`; each task has a specific set of parameters in
@@ -59,9 +60,9 @@ and gripper voxel labels and the tactile targets, and is what the released model
 Dynamics model training is much faster after precomputing latents. To precompute the latents, run the following:
 
 ```bash
-python scripts/export_latents.py --vae-ckpt runs/assembly/vae/checkpoints/latest.pth \
+uv run --locked python scripts/export_latents.py --vae-ckpt runs/assembly/vae/checkpoints/latest.pth \
   --packed-dir data/assembly/train --out-dir runs/assembly/latents/train
-python scripts/export_latents.py --vae-ckpt runs/assembly/vae/checkpoints/latest.pth \
+uv run --locked python scripts/export_latents.py --vae-ckpt runs/assembly/vae/checkpoints/latest.pth \
   --packed-dir data/assembly/val --out-dir runs/assembly/latents/val
 ```
 
@@ -69,7 +70,7 @@ Then train the dynamics model:
 
 ```bash
 L=runs/assembly/latents
-python scripts/train_dynamics.py --latent-dir $L/train --val-latent-dir $L/val --out-dir runs/assembly/dynamics \
+uv run --locked python scripts/train_dynamics.py --latent-dir $L/train --val-latent-dir $L/val --out-dir runs/assembly/dynamics \
   --n-history 8 --ar-schedule 1 2 3 4 5 6 7 8 9 10 --ar-schedule-epochs 50 100 150 200 250 300 350 400 450 500
 ```
 
@@ -96,9 +97,9 @@ only on frames where the gripper is closed (the object does not move while it is
 learns to copy the last frame). See the docstrings in [deform360/](deform360/).
 
 ```bash
-python -m deform360.prepare --latents latents/train --raw <deform360 recordings> --out segments/train
-python -m deform360.prepare --latents latents/val   --raw <deform360 recordings> --out segments/val
-python -m deform360.train --latent-dir segments/train --val-latent-dir segments/val --out-dir runs/deform360/dynamics
+uv run --locked python -m deform360.prepare --latents latents/train --raw <deform360 recordings> --out segments/train
+uv run --locked python -m deform360.prepare --latents latents/val   --raw <deform360 recordings> --out segments/val
+uv run --locked python -m deform360.train --latent-dir segments/train --val-latent-dir segments/val --out-dir runs/deform360/dynamics
 ```
 
 ## More

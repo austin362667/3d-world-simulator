@@ -28,7 +28,10 @@ set -uo pipefail
 TP=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ADATA=${ADATA:-${PW_RAW_ROOT:-$TP/raw}}          # raw episodes:      $ADATA/<ds>/episode_N.hdf5
 APROC=${APROC:-${PW_DATA_ROOT:-$TP/data}}        # processed output:  $APROC/<ds>/{packed,train,val,...}  (= --data-root of the trainers)
-PY=${PYTHON:-python}                             # the conda env of environment.yml
+PY=(uv run --locked python)
+if [[ -n ${PYTHON:-} ]]; then
+  PY=("$PYTHON")
+fi
 export PW_DATA_ROOT=$APROC PW_RAW_ROOT=$ADATA PYTHONUNBUFFERED=1 NUMPY_MADVISE_HUGEPAGE=0
 export HDF5_USE_FILE_LOCKING=FALSE
 cd "$TP"
@@ -44,7 +47,7 @@ usage() { awk 'NR>1 && !/^#/{exit} NR>1{sub(/^# ?/,""); print}' "$0"; exit 0; }
 packed_only() { [ -n "$DS" ] && [ -n "$(ls "$APROC/$DS"/packed/episode_*.hdf5 2>/dev/null | head -1)" ] && [ ! -e "$APROC/$DS/fs_disp" ] && [ ! -d "$ADATA/$DS/fs_disp" ]; }
 view_packed() {  # $1 = what is switched on, $2 = default port
   echo "[$1] viser on :${PORT:-$2} — processed episodes of $DS; scroll through episodes and frames"
-  exec $PY -m processing.viz.view_packed --dataset "$DS" --show "$1" --port "${PORT:-$2}" ${EPARG:+--episode "$EPARG"}
+  exec "${PY[@]}" -m processing.viz.view_packed --dataset "$DS" --show "$1" --port "${PORT:-$2}" ${EPARG:+--episode "$EPARG"}
 }
 
 ensure_setup() {
@@ -60,7 +63,7 @@ ensure_setup() {
       cp "$APROC/$TEMPLATE/$f" "$R/$f"
       echo "[setup] seeded $f from $TEMPLATE (tweak before packing!)"
       if [ "$f" = cam_crops.json ]; then   # template may run at another resolution: scale rects to the same FOV
-        $PY -m processing.pack.seed_crops --dataset "$DS" --template "$TEMPLATE" | sed 's/^/[setup]   /'
+        "${PY[@]}" -m processing.pack.seed_crops --dataset "$DS" --template "$TEMPLATE" | sed 's/^/[setup]   /'
       fi
     fi
   done
@@ -89,31 +92,31 @@ case "$CMD" in
     packed_only && view_packed camera 8099
     ensure_setup
     echo "[camera] viser on :${PORT:-8099} — drag gizmos, tune bbox, SAVE writes config.json"
-    exec $PY -m processing.viz.tweak_extrinsics --dataset "$DS" --episode "$EP" --port "${PORT:-8099}" ;;
+    exec "${PY[@]}" -m processing.viz.tweak_extrinsics --dataset "$DS" --episode "$EP" --port "${PORT:-8099}" ;;
 
   crop)
     ensure_setup
     echo "[crop] web UI on :${PORT:-8093} — drag crop rects; 'save crops' -> cam_crops.json, 'save bbox' -> config.json"
-    exec $PY -m processing.viz.bbox_crop_tweak_web --dataset "$DS" --port "${PORT:-8093}" --write-config ;;
+    exec "${PY[@]}" -m processing.viz.bbox_crop_tweak_web --dataset "$DS" --port "${PORT:-8093}" --write-config ;;
 
   voxels)
     packed_only && view_packed voxels 8097
     ensure_setup
     echo "[voxels] viser on :${PORT:-8097} — fs_disp scene (live config calib) + occupied voxels at selectable resolution"
-    exec $PY -m processing.viz.view_voxel_res --dataset "$DS" --episode "$EP" --port "${PORT:-8097}" ;;
+    exec "${PY[@]}" -m processing.viz.view_voxel_res --dataset "$DS" --episode "$EP" --port "${PORT:-8097}" ;;
 
   cams)
     packed_only && view_packed cams 8095
     ensure_setup
     echo "[cams] viser on :${PORT:-8095} — all cameras per frame (incl. wrist), optional object-projection overlay"
-    exec $PY -m processing.viz.view_all_cams --dataset "$DS" --episode "$EP" --port "${PORT:-8095}" ;;
+    exec "${PY[@]}" -m processing.viz.view_all_cams --dataset "$DS" --episode "$EP" --port "${PORT:-8095}" ;;
 
   tablebbox)
     ensure_setup
     [ -n "$(ls "$APROC/$DS"/packed/episode_*.hdf5 2>/dev/null)" ] \
       || die "needs packed episodes — run './pw pack $DS' first (it stops before the render bake if table_bbox.json is missing)"
     echo "[tablebbox] web UI on :${PORT:-8091} — tune the blackout box, save -> table_bbox.json, then re-run './pw pack $DS'"
-    exec $PY -m processing.viz.table_bbox_blackout_web --dataset "$DS" --port "${PORT:-8091}" ;;
+    exec "${PY[@]}" -m processing.viz.table_bbox_blackout_web --dataset "$DS" --port "${PORT:-8091}" ;;
 
   pack)
     ensure_setup
@@ -129,10 +132,10 @@ case "$CMD" in
     # one BLAS/OpenMP thread per worker: without this each worker spawns ~260 threads and 40 workers crawl (10-12)
     export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
     echo "[pack 1/4] pack all (lrc=$LRC, v2 full-scene depth${NOOBJ:+, no obj}) ..."
-    $PY -m processing.pack.pack_dataset --dataset "$DS" --episodes all \
+    "${PY[@]}" -m processing.pack.pack_dataset --dataset "$DS" --episodes all \
       --lrc-thresh "$LRC" --min-depth 0.10 --max-depth 2.0 --workers "$WORKERS" \
       $NOOBJ ${OVERWRITE:+--overwrite} || die "pack failed"
-    $PY - "$R" <<'PYEOF' || die "bbox verify failed"
+    "${PY[@]}" - "$R" <<'PYEOF' || die "bbox verify failed"
 import h5py, json, numpy as np, sys, glob
 R = sys.argv[1]
 cfg = json.load(open(f"{R}/config.json"))["bbox"]
@@ -145,7 +148,7 @@ print("[verify] v2 pack, bbox matches config:", list(bb))
 PYEOF
 
     echo "[pack 2/4] SOR (k=10 std=2.0) ..."
-    $PY -m processing.pack.add_sor_mask --dataset "$DS" --packed-dir "$R/packed" \
+    "${PY[@]}" -m processing.pack.add_sor_mask --dataset "$DS" --packed-dir "$R/packed" \
       --sor-k 10 --sor-std 2.0 --workers 24 --sor-threads 8 || die "SOR failed"
 
     if [ -n "$BLACKOUT" ] && [ ! -e "$R/table_bbox.json" ]; then
@@ -153,7 +156,7 @@ PYEOF
     fi
     echo "[pack 3/4] render bake (crops from cam_crops.json, blackout cams: ${BLACKOUT:-none}${HEIGHT_CAMS:+, height-mask cams: $HEIGHT_CAMS}) ..."
     OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
-    $PY -m processing.pack.add_render_to_packed --dataset "$DS" \
+    "${PY[@]}" -m processing.pack.add_render_to_packed --dataset "$DS" \
       --blackout-cams $BLACKOUT ${HEIGHT_CAMS:+--height-mask-cams $HEIGHT_CAMS} \
       --workers 32 --skip-existing || die "render bake failed"
 
@@ -161,7 +164,7 @@ PYEOF
     if [ -z "${VAL_EPS:-}" ]; then
       VAL_EPS=$(ls "$R"/packed/episode_*.hdf5 | sed 's/.*episode_//;s/\.hdf5//' | sort -n | awk '($1 % 10) == 9')
     fi
-    $PY -m processing.pc.extract_train_val --dataset "$DS" \
+    "${PY[@]}" -m processing.pc.extract_train_val --dataset "$DS" \
       --pc-dir "$R/packed" --train-dir "$R/train" --val-dir "$R/val" \
       --val-episodes $VAL_EPS || die "split failed"
 

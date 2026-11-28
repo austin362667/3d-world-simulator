@@ -25,14 +25,15 @@ at two step sizes); `sources.json` maps every episode to its original session an
 
 ## Download
 
-```bash
-pip install huggingface_hub
-hf download jwang771/3d-world-simulator --repo-type dataset --include "data/processed/assembly/*" --local-dir .
-python scripts/link_splits.py data/processed/assembly      # train/ and val/ as links into packed/, from splits.json
-python scripts/train_vae.py --task assembly --data-root data/processed --out-dir runs/assembly/vae
+[Set up `.venv`](../README.md#install) first.
 
-hf download jwang771/3d-world-simulator --repo-type dataset --include "checkpoints/*" --local-dir .      # the demo
-hf download jwang771/3d-world-simulator --repo-type dataset --include "data/raw/assembly/*" --local-dir .   # optional
+```bash
+uv run --locked hf download jwang771/3d-world-simulator --repo-type dataset --include "data/processed/assembly/*" --local-dir .
+uv run --locked python scripts/link_splits.py data/processed/assembly  # creates train/ and val/ links
+uv run --locked python scripts/train_vae.py --task assembly --data-root data/processed --out-dir runs/assembly/vae
+
+uv run --locked hf download jwang771/3d-world-simulator --repo-type dataset --include "checkpoints/*" --local-dir .  # demo
+uv run --locked hf download jwang771/3d-world-simulator --repo-type dataset --include "data/raw/assembly/*" --local-dir .  # optional
 ```
 
 Downloads resume if interrupted. For a first look, one episode is enough:
@@ -55,7 +56,6 @@ produce on the way (`fs_disp/` stereo disparity, `sam3_masks/`, `robot_label_cac
 
 ## Storage
 
-Image stacks are stored inside the HDF5 files as lossless video, one FFV1 frame per time step, and read back bit-exactly
-through `h5video.File` (a drop-in for `h5py.File`; needs `pip install av`). In the raw recordings this covers the colour
-and infrared streams (a third of their original size); in the processed episodes the depth maps. Every converted file
-was compared with its source array by array.
+HDF5 stores raw colour and infrared streams and processed depth maps as lossless FFV1, one frame per time step.
+Raw streams shrink to one-third of their original size. Read them with `h5video.File`, a drop-in for `h5py.File`
+that uses PyAV. Every converted file was checked array by array against the source.
