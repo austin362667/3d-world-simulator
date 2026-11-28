@@ -1,9 +1,6 @@
 # Data pipeline (`./pw`)
 
-Raw ALOHA episodes -> FoundationStereo disparity -> SAM3 object masks -> packed
-per-episode HDF5 (+ SOR mask, render targets) -> train/ val/ symlinks ->
-robot/gripper label sidecars -> preflight.  Everything is driven by
-`./pw <cmd> <dataset>`; the python entry points it calls are listed below.
+From raw ALOHA episodes to training data. Run `./pw <cmd> <dataset>` after [installing dependencies](../README.md#install).
 
 All locations are env-driven (`processing/paths.py`), with repo-relative defaults:
 
@@ -11,7 +8,7 @@ All locations are env-driven (`processing/paths.py`), with repo-relative default
 |---|---|---|
 | `ADATA` / `PW_RAW_ROOT` | `raw/` | raw root: `<ds>/episode_N.hdf5`, `<ds>/fs_disp/`, `<ds>/sam3_masks/` |
 | `APROC` / `PW_DATA_ROOT` | `data/` | processed root: `<ds>/{raw,fs_disp,sam3_masks}` symlinks + JSONs + packed/ train/ val/ (= `--data-root` of the trainers) |
-| `PYTHON` | `python` | interpreter of the `3dws` conda env |
+| `PYTHON` | `uv run --locked python` | interpreter override |
 | `FS_REPO` | `external/FoundationStereo` | [FoundationStereo](https://github.com/NVlabs/FoundationStereo) checkout with `pretrained_models/23-51-11` |
 | `SAM3_REPO` | `external/sam3` | SAM3 checkout (added to `sys.path`) |
 | `TEMPLATE` | `bimanual_box` | dataset whose JSONs seed a new dataset on `./pw setup` |
@@ -29,16 +26,16 @@ their per-frame pose from `cam_perframe/` sidecars.
 
 ```bash
 # 0. (optional) IR-only copies for off-site FS: ~40% of raw size, run_fs reads them unchanged
-python -m processing.fs_stereo.export_ir_only --src $ADATA/<ds> --dst <dir> --workers 8
+uv run --locked python -m processing.fs_stereo.export_ir_only --src $ADATA/<ds> --dst <dir> --workers 8
 
 # 1. FoundationStereo, BOTH sides (pack's LRC needs disp_right). GPU.
 #    0.92 s per 720x1280 frame-side (0.25 s per 360x640 wrist side), 0.39 s per 480x848 side,
 #    i.e. ~35 min per box episode, ~2 min per 300-frame cloth_v3 cam.
-python -m processing.fs_stereo.run_fs --dataset <ds> --pair both --skip-existing \
+uv run --locked python -m processing.fs_stereo.run_fs --dataset <ds> --pair both --skip-existing \
     [--src-dir <ir_only_dir> --out-dir $ADATA/<ds>/fs_disp]
 
 # 2. SAM3 masks, every cam, text prompt. GPU, ~5 min per episode (5 cams). Needs only raw colour.
-python -m processing.sam3.segment_all --dataset <ds> --prompt "green cloth" \
+uv run --locked python -m processing.sam3.segment_all --dataset <ds> --prompt "green cloth" \
     --episodes 0-209 --cams 0,1,2,3,4 --num-frames 1000
 #    single (ep,cam) debugging / click prompts: processing.sam3.segment_episode
 
@@ -55,10 +52,10 @@ LRC=2 ./pw pack <ds>
                         # tune the cam-2 blackout box, then re-run `./pw pack <ds>` (skips done steps)
 
 # 5. robot / gripper label sidecars  (external step, see below)  then the halo bake
-python scripts/bake_gripper_halo.py --root $APROC/<ds> --workers 8
+uv run --locked python scripts/bake_gripper_halo.py --root $APROC/<ds> --workers 8
 
 # 6. preflight before training
-python scripts/preflight_labels.py --root $APROC/<ds>
+uv run --locked python scripts/preflight_labels.py --root $APROC/<ds>
 ./pw status <ds>
 ```
 

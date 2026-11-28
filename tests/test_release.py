@@ -1,7 +1,6 @@
-"""Checks on every released task folder (GPU): the decoder renders the seed frame close to the real camera images, and the
-dynamics model follows the recorded actions.
+"""GPU checks for rendering and rollout against recorded episodes.
 
-    RELEASE_DIR=release pytest -s tests/test_release.py
+    RELEASE_DIR=release uv run --locked pytest -s tests/test_release.py
 """
 import glob, os, sys
 from pathlib import Path

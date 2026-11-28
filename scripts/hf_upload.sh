@@ -1,10 +1,6 @@
 #!/bin/bash
-# Upload a folder to the Hub (resumable; re-running continues where it stopped).
-#
-#   HF_TOKEN=... scripts/hf_upload.sh release jwang771/3d-world-simulator checkpoints
-#   HF_TOKEN=... scripts/hf_upload.sh data_final/cloth jwang771/3d-world-simulator data/processed/cloth
-#
-# The token is read from the environment of this one command and never written to disk by the script.
+# Resumable upload to the Hub. Set HF_TOKEN in the environment.
+#   HF_TOKEN=... uv run --locked bash scripts/hf_upload.sh release jwang771/3d-world-simulator checkpoints
 set -euo pipefail
 SRC=${1:?local dir}; REPO=${2:?repo id}; DEST=${3:-}; TYPE=dataset
 [ "${4:-}" = --type ] && TYPE=${5:?dataset or model}

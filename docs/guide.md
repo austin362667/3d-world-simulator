@@ -18,8 +18,8 @@ to look at the result.
 
 | step | what you do | command | result |
 |---|---|---|---|
-| 0 | install | `conda env create -f environment.yml` | the `3dws` environment |
-| 1 | get data | `hf download ...` or your own recordings | `raw/<dataset>/` and/or `data/<dataset>/` |
+| 0 | install | [`uv sync`](#step-0-install) | `.venv` |
+| 1 | get data | `uv run --locked hf download ...` or your own recordings | `raw/<dataset>/` and/or `data/<dataset>/` |
 | 2 | stereo depth and object masks | `processing.fs_stereo.run_fs`, `processing.sam3.segment_all` | `raw/<dataset>/fs_disp/`, `sam3_masks/` |
 | 3 | calibrate and inspect in the browser | `./pw camera`, `crop`, `voxels`, `cams` | `config.json`, `cam_crops.json` |
 | 4 | pack into training files | `./pw pack`, `./pw tablebbox` | `data/<dataset>/packed/`, `train/`, `val/` |
@@ -35,13 +35,19 @@ Steps 2 to 4 are only needed for new recordings or to re-process the raw data.
 
 ## Step 0. Install
 
+Follow the [install commands](../README.md#install) from the repo root.
+
+On Linux, install an NVIDIA driver, a C++ compiler, and the CUDA 12.8 toolkit. Put `nvcc` on `PATH` or set
+`CUDA_HOME`. [CUDA installation guide](https://docs.nvidia.com/cuda/archive/12.8.0/cuda-installation-guide-linux/index.html)
+
+Linux uses the CUDA 12.6 `spconv` wheel by default. On Blackwell (sm_120), build `spconv` and `cumm` from source.
+
 ```bash
-conda env create -f environment.yml
-conda activate 3dws
+bash env/build_spconv.sh
+export UV_NO_GROUP=spconv-wheel
 ```
 
-`spconv` ships CUDA 12.6 wheels; on Blackwell GPUs (sm_120) build it from source with `env/build_spconv.sh`. Every
-command below runs from the repository root.
+Export `UV_NO_GROUP` in each shell. Keep the source builds with `uv sync --locked --inexact`.
 
 ## Step 1. Get the data
 
@@ -64,11 +70,11 @@ Everything is in one Hugging Face dataset repository,
 
 ```bash
 # processed data of one task (enough for steps 5 to 8)
-hf download jwang771/3d-world-simulator --repo-type dataset --include "data/processed/assembly/*" --local-dir hub
+uv run --locked hf download jwang771/3d-world-simulator --repo-type dataset --include "data/processed/assembly/*" --local-dir hub
 mkdir -p data && ln -s $PWD/hub/data/processed/assembly data/assembly
-python scripts/link_splits.py data/assembly     # makes train/ and val/ from splits.json
+uv run --locked python scripts/link_splits.py data/assembly
 # raw recordings of the same task (only for steps 2 to 4)
-hf download jwang771/3d-world-simulator --repo-type dataset --include "data/raw/assembly/*" --local-dir hub
+uv run --locked hf download jwang771/3d-world-simulator --repo-type dataset --include "data/raw/assembly/*" --local-dir hub
 mkdir -p raw && ln -s $PWD/hub/data/raw/assembly raw/assembly
 ```
 
@@ -91,9 +97,9 @@ Two GPU jobs turn the recorded images into geometry and labels. They need the
 
 ```bash
 # depth: disparity for the left and the right IR image of every camera, about 0.4 to 0.9 s per image
-python -m processing.fs_stereo.run_fs --dataset <dataset> --pair both --skip-existing
+uv run --locked python -m processing.fs_stereo.run_fs --dataset <dataset> --pair both --skip-existing
 # masks: the manipulated object in every camera, from a text prompt, about 5 minutes per episode
-python -m processing.sam3.segment_all --dataset <dataset> --prompt "green cloth" --cams 0,1,2,3,4
+uv run --locked python -m processing.sam3.segment_all --dataset <dataset> --prompt "green cloth" --cams 0,1,2,3,4
 ```
 
 Results: `raw/<dataset>/fs_disp/disp_episode_<E>.hdf5` and `raw/<dataset>/sam3_masks/episode_<E>_camera_<C>.h5`. Both
@@ -177,8 +183,8 @@ from a fitted Gaussian-splat model of the arms that is not part of this release;
 them. With those in place:
 
 ```bash
-python -m scripts.bake_gripper_halo --root data/<dataset>      # gripper region for the render loss
-python -m scripts.preflight_labels  --root data/<dataset>      # fails if any episode misses a label file
+uv run --locked python -m scripts.bake_gripper_halo --root data/<dataset>
+uv run --locked python -m scripts.preflight_labels --root data/<dataset>  # fails on missing labels
 ./pw status <dataset>
 ```
 
@@ -187,7 +193,7 @@ final object masks, the gripper masks, the robot voxel labels and the tactile ta
 lossless video (`h5video.py`, about 70 % of the size, bit-exact):
 
 ```bash
-python scripts/consolidate_packed.py --root data/<dataset> --out data_final/<dataset>/packed --workers 8
+uv run --locked python scripts/consolidate_packed.py --root data/<dataset> --out data_final/<dataset>/packed --workers 8
 ```
 
 `data_final/<dataset>` with a `splits.json` is then a complete training dataset. Label folders that do not exist are
@@ -201,7 +207,7 @@ are in [processing/README.md](../processing/README.md).
 Each task's datasets, voxel grid and workspace bounds are in `tasks.py`.
 
 ```bash
-python scripts/train_vae.py --task assembly --data-root data --out-dir runs/assembly/vae
+uv run --locked python scripts/train_vae.py --task assembly --data-root data --out-dir runs/assembly/vae
 ```
 
 `--task` is one of `cloth`, `box`, `pusht`, `assembly`; each task has a specific set of parameters in
@@ -221,8 +227,8 @@ only.
 | tactile | not predicted | tactile cells and signals, for the tasks that have them |
 
 ```bash
-python scripts/train_vae.py --task assembly --data-root data --out-dir runs/assembly/vae --recipe minimal    # packed episodes only
-python scripts/train_vae.py --task assembly --data-root data --out-dir runs/assembly/vae                     # full
+uv run --locked python scripts/train_vae.py --task assembly --data-root data --out-dir runs/assembly/vae --recipe minimal
+uv run --locked python scripts/train_vae.py --task assembly --data-root data --out-dir runs/assembly/vae
 ```
 
 The loss terms common to both recipes are: occupancy and colour per voxel at every level, the object class, the
@@ -256,9 +262,9 @@ A task with several datasets trains on all of them; `--datasets` restricts it to
 Dynamics model training is much faster after precomputing latents. To precompute the latents, run the following:
 
 ```bash
-python scripts/export_latents.py --vae-ckpt runs/assembly/vae/checkpoints/latest.pth \
+uv run --locked python scripts/export_latents.py --vae-ckpt runs/assembly/vae/checkpoints/latest.pth \
   --packed-dir data/assembly/train --out-dir runs/assembly/latents/train
-python scripts/export_latents.py --vae-ckpt runs/assembly/vae/checkpoints/latest.pth \
+uv run --locked python scripts/export_latents.py --vae-ckpt runs/assembly/vae/checkpoints/latest.pth \
   --packed-dir data/assembly/val --out-dir runs/assembly/latents/val
 ```
 
@@ -271,7 +277,7 @@ latent folder (for example `--epid-offset 1000` for the second dataset of the bo
 
 ```bash
 L=runs/assembly/latents
-python scripts/train_dynamics.py --latent-dir $L/train --val-latent-dir $L/val --out-dir runs/assembly/dynamics \
+uv run --locked python scripts/train_dynamics.py --latent-dir $L/train --val-latent-dir $L/val --out-dir runs/assembly/dynamics \
   --n-history 8 --ar-schedule 1 2 3 4 5 6 7 8 9 10 --ar-schedule-epochs 50 100 150 200 250 300 350 400 450 500
 ```
 
@@ -293,9 +299,9 @@ error on training and validation episodes. Checkpoints are `checkpoints/latest.p
 To look at a model while it trains, build a task folder from any checkpoint and roll it out (step 8):
 
 ```bash
-python scripts/export_release.py --out runs/assembly/task --run runs/assembly/vae/checkpoints/latest.pth \
+uv run --locked python scripts/export_release.py --out runs/assembly/task --run runs/assembly/vae/checkpoints/latest.pth \
   runs/assembly/dynamics/checkpoints/latest.pth runs/assembly/latents/val/episode_9_latents.h5 data/assembly/val/episode_9.hdf5
-python scripts/rollout.py --task runs/assembly/task --steps 100 --view cams --compare --out out/assembly_val9.mp4
+uv run --locked python scripts/rollout.py --task runs/assembly/task --steps 100 --view cams --compare --out out/assembly_val9.mp4
 ```
 
 This renders the prediction above the recorded scene from the dataset cameras, on a white background (the scanned room
@@ -309,9 +315,9 @@ and renders every predicted latent to a video (plus the first frame as a PNG).
 The checkpoints of the four tasks on the website are in the `checkpoints/` folder of the same repository:
 
 ```bash
-hf download jwang771/3d-world-simulator --repo-type dataset --include "checkpoints/*" --local-dir hub
+uv run --locked hf download jwang771/3d-world-simulator --repo-type dataset --include "checkpoints/*" --local-dir hub
 ln -s $PWD/hub/checkpoints release
-python scripts/rollout.py --task release/cloth --steps 80 --out out/cloth.mp4
+uv run --locked python scripts/rollout.py --task release/cloth --steps 80 --out out/cloth.mp4
 ```
 
 ![Rollouts of the four released tasks](images/rollout_tasks.jpg)
@@ -382,8 +388,8 @@ other latent file of step 6.
 The demo of the website runs locally from the same `release/` folder, with the same page: pick a task, drive the arms.
 
 ```bash
-python -m demo.server_fast --release release      # optimised inference, 35 to 50 FPS with the kinematic arms
-python -m demo.server      --release release      # reference inference (plain fp32 PyTorch), about 12 to 25 FPS
+uv run --locked python -m demo.server_fast --release release  # optimised, 35–50 FPS with arms
+uv run --locked python -m demo.server --release release       # FP32 reference, 12–25 FPS
 ```
 
 Open `http://localhost:8000` (`--port` changes it; over ssh add `-L 8000:localhost:8000`). A task loads the first time it
@@ -439,9 +445,9 @@ public demo runs it, pose, lock and arm Gaussians are bit-identical and every ti
 ## Step 9. Check, release, upload
 
 ```bash
-WS_ROOT=... python scripts/export_release.py --out release   # strips checkpoints, packs one seed episode per task, writes task.json
-RELEASE_DIR=release pytest -s tests/test_release.py   # every task folder: render, rollout, views
-HF_TOKEN=... scripts/hf_upload.sh release jwang771/3d-world-simulator checkpoints      # token only in the environment
+WS_ROOT=... uv run --locked python scripts/export_release.py --out release
+RELEASE_DIR=release uv run --locked pytest -s tests/test_release.py
+HF_TOKEN=... uv run --locked bash scripts/hf_upload.sh release jwang771/3d-world-simulator checkpoints
 ```
 
 `scripts/export_release.py` also runs `scripts/export_arms.py`, which bakes the kinematic robot model with the public demo's
